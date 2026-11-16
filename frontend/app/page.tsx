@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { DirectionAwareHover } from "@/components/direction-aware-hover"
-import { CheckCircle2, AlertTriangle, Loader2, Send, Plus, XCircle, HelpCircle, X, RotateCw, ExternalLink, Trash2, ClipboardPaste, Search, Globe, PanelLeftClose, PanelLeftOpen, SquarePen, MoreVertical, Pin, PinOff, Pencil, MessageSquare, Sparkles, TrendingUp, ShieldCheck, Trophy, Compass, Flame, LockKeyhole } from "lucide-react"
+import { CheckCircle2, AlertTriangle, Loader2, Send, Plus, XCircle, HelpCircle, X, RotateCw, ExternalLink, Trash2, ClipboardPaste, Search, Globe, PanelLeftClose, PanelLeftOpen, SquarePen, MoreVertical, Pin, PinOff, Pencil, MessageSquare, Sparkles, TrendingUp, ShieldCheck, Trophy, Compass, Flame, LockKeyhole, Share2, Check } from "lucide-react"
 import { computeProgress, HEATMAP_WEEKS, type ProgressStats } from "@/lib/progress"
 import { cn } from "@/lib/utils"
 import { auth, db, googleProvider } from "@/lib/firebase/config"
@@ -303,6 +303,80 @@ const READ_FROM: Record<NonNullable<VideoItem["transcript_source"]>, string> = {
   description: "the post text only (no captions or speech found)",
 }
 
+const SITE_URL = "https://chestify.atinder.dev"
+
+const SHARE_HEADLINE: Record<Verdict, string> = {
+  true: "🟢 MOSTLY TRUE",
+  half_truth: "🟡 HALF-TRUTH",
+  false: "🔴 FALSE",
+  unverified: "⚪ UNVERIFIED",
+}
+
+// Plain-text verdict for group chats: verdict, why, the top sources on each
+// side, the video link and a link back to Chestify.
+function buildShareText(item: VideoItem): string {
+  const state = getDisplayState(item)
+  const verdict: Verdict = state === "processing" ? "unverified" : state
+  const score = typeof item.accuracy_score === "number" ? ` (${item.accuracy_score}/10)` : ""
+  const lines = [`${SHARE_HEADLINE[verdict]}${score}: Chestify fact-check`]
+  if (item.title) lines.push(`"${item.title}"`)
+  lines.push("")
+  if (item.one_line_summary) lines.push(item.one_line_summary)
+  if (item.score_reason) lines.push(`Why: ${item.score_reason}`)
+  const addSources = (label: string, sources?: CitedSource[]) => {
+    const list = (sources || []).filter((s) => s.url).slice(0, 3)
+    if (!list.length) return
+    lines.push("", label)
+    list.forEach((s) => lines.push(`- ${s.domain || s.title}: ${s.url}`))
+  }
+  addSources("Sources against the claim:", item.sources_against)
+  addSources("Sources supporting it:", item.sources_for)
+  if (!item.sources_against?.length && !item.sources_for?.length) addSources("Related sources:", item.sources_context)
+  lines.push("", `Video: ${item.url}`, `Check any video yourself: ${SITE_URL}`)
+  return lines.join("\n")
+}
+
+// Opens the phone's share sheet when there is one, otherwise copies the text.
+async function shareVerdict(item: VideoItem): Promise<"shared" | "copied" | "failed"> {
+  const text = buildShareText(item)
+  if (typeof navigator !== "undefined" && navigator.share) {
+    try {
+      await navigator.share({ text })
+      return "shared"
+    } catch (err) {
+      if ((err as DOMException)?.name === "AbortError") return "failed"
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+    return "copied"
+  } catch {
+    return "failed"
+  }
+}
+
+function ShareButton({ item, className, label }: { item: VideoItem; className?: string; label?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <Button
+      size="sm"
+      title="Share this verdict"
+      aria-label="Share this verdict"
+      onClick={async (e) => {
+        e.stopPropagation()
+        if ((await shareVerdict(item)) === "copied") {
+          setCopied(true)
+          setTimeout(() => setCopied(false), 2000)
+        }
+      }}
+      className={className}
+    >
+      {copied ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+      {label && <span className="ml-1.5">{copied ? "Copied" : "Share verdict"}</span>}
+    </Button>
+  )
+}
+
 function SourceList({ title, sources, tone }: { title: string; sources: CitedSource[]; tone: string }) {
   return (
     <div className="space-y-2">
@@ -410,6 +484,11 @@ function VerdictDetailsDialog({ item, onClose }: { item: VideoItem; onClose: () 
               Chestify read this from {READ_FROM[item.transcript_source]}.
             </p>
           )}
+          <ShareButton
+            item={item}
+            label
+            className={cn("w-full rounded-full border py-5 text-sm font-semibold", meta.button)}
+          />
         </CardContent>
       </Card>
     </div>
@@ -2009,6 +2088,9 @@ export default function ChestifyApp() {
                               <RotateCw className="w-3 h-3 mr-1" />
                               Check again
                             </Button>
+                            {!failed && (
+                              <ShareButton item={item} className={cn("rounded-full border px-2.5", meta.button)} />
+                            )}
                             <Button
                               size="sm"
                               title="Delete this video"
