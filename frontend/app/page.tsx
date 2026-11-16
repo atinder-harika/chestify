@@ -115,6 +115,7 @@ type VideoItem = {
   sources_against?: CitedSource[]
   sources_context?: CitedSource[]
   sources?: CitedSource[]
+  transcript_source?: "captions" | "audio" | "frames" | "description"
   fact_check?: {
     status?: string
     reason?: string
@@ -293,6 +294,126 @@ function cardSources(item: VideoItem): { list: CitedSource[]; related: boolean }
   const context = pick(item.sources_context || [])
   if (context.length) return { list: context, related: true }
   return { list: pick(item.sources || []), related: false }
+}
+
+const READ_FROM: Record<NonNullable<VideoItem["transcript_source"]>, string> = {
+  captions: "the video's captions",
+  audio: "speech-to-text of the audio (no captions)",
+  frames: "text read from the video frames",
+  description: "the post text only (no captions or speech found)",
+}
+
+function SourceList({ title, sources, tone }: { title: string; sources: CitedSource[]; tone: string }) {
+  return (
+    <div className="space-y-2">
+      <p className={cn("text-xs font-semibold uppercase tracking-wide", tone)}>
+        {title} ({sources.length})
+      </p>
+      {sources.length ? (
+        sources.map((source) => (
+          <a
+            key={source.url}
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-xl border border-white/10 bg-white/5 p-3 hover:bg-white/10"
+          >
+            <span className="flex items-center gap-1 text-sm font-semibold text-white">
+              {source.domain || source.title}
+              <ExternalLink className="h-3 w-3 text-white/50" />
+            </span>
+            {source.domain && source.title && <span className="line-clamp-1 text-xs text-white/50">{source.title}</span>}
+            {source.point && <span className="mt-1 block text-xs text-white/75">{source.point}</span>}
+          </a>
+        ))
+      ) : (
+        <p className="text-xs italic text-white/50">None found</p>
+      )}
+    </div>
+  )
+}
+
+// Full breakdown of one verdict: why it got its score, the false claim, which
+// side to trust, and the evidence on each side. Opened from "Why this score".
+function VerdictDetailsDialog({ item, onClose }: { item: VideoItem; onClose: () => void }) {
+  const state = getDisplayState(item)
+  if (state === "processing") return null
+  const meta = VERDICT_META[state]
+  const against = item.sources_against || []
+  const supports = item.sources_for || []
+  const context = item.sources_context || []
+  const hasDirect = against.length + supports.length > 0
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={onClose}>
+      <Card
+        className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-white/10 bg-[#0f0f11] p-6 text-white shadow-2xl shadow-black/60 sm:p-8"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Why this score"
+      >
+        <CardContent className="space-y-5 p-0">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="mb-2 flex items-center gap-2">
+                <ScorePill state={state} score={item.accuracy_score} className="px-3 py-1 text-sm" />
+                <span className={cn("text-xs font-semibold", meta.boxText)}>{meta.label}</span>
+              </div>
+              <h2 className="line-clamp-2 text-lg font-semibold">{item.title}</h2>
+            </div>
+            <button onClick={onClose} aria-label="Close" className="rounded-full p-1 text-white/60 hover:bg-white/10 hover:text-white">
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {item.one_line_summary && (
+            <div className={cn("rounded-xl border p-4", meta.box)}>
+              <p className="text-base leading-snug text-white/90">
+                <HighlightedText text={item.one_line_summary} highlight={item.highlight} className={meta.highlight} />
+              </p>
+              {item.conclusion && <p className="mt-2 text-sm text-white/70">{item.conclusion}</p>}
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {item.score_reason && (
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-white/50">Why this score</p>
+                <p className="text-sm text-white/90">{item.score_reason}</p>
+              </div>
+            )}
+            {item.main_false_claim && (
+              <div className="rounded-xl border border-red-400/30 bg-red-500/10 p-3">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-red-300">Most incorrect claim</p>
+                <p className="text-sm italic text-white/90">“{item.main_false_claim}”</p>
+              </div>
+            )}
+            {item.trust_note && (
+              <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 p-3 sm:col-span-2">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-sky-300">Which side to trust</p>
+                <p className="text-sm text-white/90">{item.trust_note}</p>
+              </div>
+            )}
+          </div>
+
+          {hasDirect ? (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <SourceList title="Contradicts the claim" sources={against} tone="text-red-300" />
+              <SourceList title="Supports the claim" sources={supports} tone="text-emerald-300" />
+            </div>
+          ) : (
+            <p className="text-sm italic text-white/60">No source directly addresses this claim.</p>
+          )}
+          {context.length > 0 && <SourceList title="Related background" sources={context} tone="text-white/60" />}
+
+          {item.transcript_source && READ_FROM[item.transcript_source] && (
+            <p className="border-t border-white/10 pt-3 text-xs text-white/50">
+              Chestify read this from {READ_FROM[item.transcript_source]}.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
 }
 
 // Active theme definition, passed to module-level components so their accents follow it.
@@ -948,9 +1069,12 @@ export default function ChestifyApp() {
   // device only the "Watch on ..." link inside opens the video.
   const [canHover, setCanHover] = useState(true)
   const [revealedId, setRevealedId] = useState<string | null>(null)
+  // Item whose "Why this score" breakdown is open (read live, so "Check again" updates it).
+  const [detailsId, setDetailsId] = useState<string | null>(null)
   const [isDark, setIsDark] = useState(true)
   const [activeTheme, setActiveTheme] = useState<keyof typeof themes>("fire-ice")
   const [firestoreItems, setFirestoreItems] = useState<VideoItem[]>([])
+  const detailsItem = detailsId ? firestoreItems.find((i) => i.id === detailsId) : undefined
   const [user, setUser] = useState<User | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [authError, setAuthError] = useState<string | null>(null)
@@ -1690,6 +1814,7 @@ export default function ChestifyApp() {
             onProfileUpdated={() => setProfileVersion((v) => v + 1)}
           />
         )}
+        {detailsItem && <VerdictDetailsDialog item={detailsItem} onClose={() => setDetailsId(null)} />}
         <main
           className={cn(
             "flex-1",
@@ -1850,6 +1975,18 @@ export default function ChestifyApp() {
                               </div>
                             ) : (
                               <p className="text-xs text-white/60 italic">Couldn't find sources</p>
+                            )}
+                            {!failed && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setDetailsId(item.id)
+                                }}
+                                className={cn("mt-2 text-xs font-semibold hover:underline", meta.boxText)}
+                              >
+                                Why this score →
+                              </button>
                             )}
                           </div>
 
