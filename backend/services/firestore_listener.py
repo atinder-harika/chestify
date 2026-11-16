@@ -10,9 +10,10 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from firebase_admin import firestore as admin_firestore
 from google.cloud.firestore_v1 import FieldFilter
 from config.firebase_config import get_firestore_client
-from services.video_service import extract_video_info, VideoExtractionError
+from services.video_service import extract_video_info, get_content_text, VideoExtractionError
 from services.ai_service import analyze_content, AIAnalysisError
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,38 @@ def store_cached_analysis(db, video_key: str, url: str, result: dict):
         "result": result,
     })
     return created
+
+
+# App-wide safety net on paid Gemini: at most this many fresh fact-checks per
+# UTC day across all users (cache hits are free and not counted).
+FACTCHECK_DAILY_LIMIT = int(os.getenv("FACTCHECK_DAILY_LIMIT", "150"))
+USAGE_COLLECTION = "usage_global"
+DAILY_LIMIT_MESSAGE = "Chestify has reached today's fact-check limit. Please check again tomorrow."
+
+
+def take_factcheck_quota(db) -> bool:
+    """Count one fresh fact-check for today; False once the app-wide limit is reached."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    ref = db.collection(USAGE_COLLECTION).document(today)
+
+    @admin_firestore.transactional
+    def take(transaction):
+        snap = ref.get(transaction=transaction)
+        used = (snap.to_dict() or {}).get("factchecks", 0) if snap.exists else 0
+        if used >= FACTCHECK_DAILY_LIMIT:
+            return False
+        transaction.set(ref, {"factchecks": used + 1}, merge=True)
+        return True
+
+    try:
+        allowed = take(db.transaction())
+    except Exception:
+        # Never block a check because the counter itself failed.
+        logger.exception("Fact-check usage counter failed; allowing this check")
+        return True
+    if not allowed:
+        logger.warning(f"App-wide daily fact-check limit ({FACTCHECK_DAILY_LIMIT}) reached")
+    return allowed
 
 
 def start_firestore_listener():
@@ -200,10 +233,18 @@ def process_item(item_ref, item_id: str, item_data: dict):
         if ai_result:
             logger.info(f"Cache hit for {video_key}; skipping Gemini")
         else:
-            logger.info(f"Analyzing content with AI: {video_info['title']}")
+            if not take_factcheck_quota(db):
+                raise AIAnalysisError(DAILY_LIMIT_MESSAGE)
+
+            # Captions -> speech-to-text -> (frames, later). Only on a cache
+            # miss, so cached videos never pay for transcription.
+            content_text, content_source = get_content_text(video_info)
+            item_ref.update({'transcript': content_text, 'transcript_source': content_source})
+
+            logger.info(f"Analyzing content with AI ({content_source}): {video_info['title']}")
             ai_result = analyze_content(
                 title=video_info['title'],
-                transcript=video_info['transcript'],
+                transcript=content_text,
                 url=url
             )
             analyzed_at = datetime.now(timezone.utc)

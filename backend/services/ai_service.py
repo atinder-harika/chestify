@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 _gemini_client = None
 
-TRANSCRIPT_LIMIT = 3000
+TRANSCRIPT_LIMIT = 5000
 MAX_SOURCES = 10
 VERDICTS = ("true", "half_truth", "false", "unverified")
 UNAVAILABLE_MESSAGE = "AI analysis is temporarily unavailable. Please retry later."
@@ -280,7 +280,8 @@ Use Google Search to check the video's claims against current, reliable evidence
 **Video:**
 Title: {title}
 URL: {url}
-Transcript: {transcript[:TRANSCRIPT_LIMIT]}
+Content (post text and what the video says):
+{transcript[:TRANSCRIPT_LIMIT]}
 
 **Step 1: find the MAIN claim** (the takeaway a viewer would repeat). Search for it.
 First look for an existing fact-check of this exact claim (e.g. Reuters Fact Check, AP Fact
@@ -354,6 +355,31 @@ Return ONLY valid JSON, no markdown:
   "sources_context": [{{"site": "...", "domain": "...", "url": "...", "title": "...", "point": "..."}}]
 }}
 """
+
+
+TRANSCRIBE_MODEL = os.getenv("GEMINI_TRANSCRIBE_MODEL", "gemini-3.1-flash-lite")
+TRANSCRIBE_PROMPT = (
+    "Transcribe the spoken words in this audio verbatim, in their original language. "
+    "Return only the transcript as plain text, with no timestamps, speaker labels or comments. "
+    "If there is no speech (only music or silence), return exactly: NONE"
+)
+
+
+def transcribe_audio(data: bytes, mime_type: str) -> str:
+    """
+    Speech-to-text for videos without captions: ONE non-grounded call, so it
+    doesn't touch the scarce grounded-search quota. Returns '' when there is
+    no speech. Raises on API errors (the caller falls back to the post text).
+    """
+    client = initialize_gemini()
+    response = client.models.generate_content(
+        model=TRANSCRIBE_MODEL,
+        contents=[types.Part.from_bytes(data=data, mime_type=mime_type), TRANSCRIBE_PROMPT],
+    )
+    text = (getattr(response, "text", None) or "").strip()
+    if not text or text.strip(" .\"'").upper() == "NONE":
+        return ""
+    return text
 
 
 def _is_daily_quota(error: Exception) -> bool:

@@ -9,9 +9,11 @@ import html
 import io
 import json
 import logging
+import os
 import re
+import tempfile
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import requests
 import yt_dlp
@@ -124,11 +126,12 @@ def extract_video_info_once(url: str) -> Dict[str, Any]:
             uploader = info.get('uploader', 'Unknown')
             
             # Download and parse the best English caption track
-            transcript = extract_transcript(ydl, info)
-            
-            # If no transcript, try description
-            if not transcript:
-                transcript = info.get('description', '')[:500]
+            captions = extract_transcript(ydl, info)
+            description = (info.get('description') or '').strip()
+
+            # Quick preview text for the card; the full text for the fact-check
+            # comes from get_content_text(), which only runs on a cache miss.
+            transcript = captions or description[:500]
             
             # Stable identity across share links and tracking params,
             # e.g. "TikTok:7470919475173395734". Used as the analysis cache key.
@@ -138,6 +141,8 @@ def extract_video_info_once(url: str) -> Dict[str, Any]:
                 'title': title,
                 'thumbnail': thumbnail,
                 'transcript': transcript,
+                'captions': captions,
+                'description': description,
                 'duration': duration,
                 'uploader': uploader,
                 'url': url,
@@ -257,6 +262,123 @@ def extract_transcript(ydl: yt_dlp.YoutubeDL, info: Dict) -> str:
     transcript = re.sub(r'\s+', ' ', transcript).strip()
     logger.info(f"Transcript extracted ({len(transcript)} chars, {track.get('ext')})")
     return transcript
+
+
+# Speech-to-text fallback for videos without captions (most Instagram Reels).
+# Set AUDIO_TRANSCRIBE=0 on Railway to switch it off without a deploy.
+AUDIO_MAX_BYTES = 20 * 1024 * 1024   # Gemini inline-data limit
+AUDIO_MAX_SECONDS = 180
+DESCRIPTION_LIMIT = 800
+_AUDIO_MIME = {'m4a': 'audio/mp4', 'mp4': 'audio/mp4', 'webm': 'audio/webm',
+               'mp3': 'audio/mpeg', 'ogg': 'audio/ogg', 'opus': 'audio/ogg',
+               'aac': 'audio/aac', 'wav': 'audio/wav'}
+
+
+def download_audio(url: str, duration: Optional[float]) -> Tuple[bytes, str]:
+    """
+    Download the smallest audio (or audio+video) file yt-dlp offers.
+
+    Returns (bytes, mime_type). Raises on failure or when the video is too
+    long or too big to send inline. No ffmpeg needed: nothing is converted.
+    """
+    if duration and duration > AUDIO_MAX_SECONDS:
+        raise ValueError(f"video is {int(duration)}s, longer than {AUDIO_MAX_SECONDS}s")
+
+    with tempfile.TemporaryDirectory(prefix="chestify-audio-") as tmp:
+        ydl_opts = {
+            'quiet': True,
+            'no_warnings': True,
+            'noprogress': True,
+            'format': 'worstaudio/worst[acodec!=none]/worst',
+            'outtmpl': os.path.join(tmp, 'audio.%(ext)s'),
+            'max_filesize': AUDIO_MAX_BYTES,
+            'noplaylist': True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([url])
+
+        files = [f for f in os.listdir(tmp) if not f.endswith(('.part', '.ytdl'))]
+        if not files:
+            raise ValueError("no audio file was downloaded (too big or no audio track)")
+        path = os.path.join(tmp, files[0])
+        if os.path.getsize(path) > AUDIO_MAX_BYTES:
+            raise ValueError("audio file is too big to transcribe")
+        ext = files[0].rsplit('.', 1)[-1].lower()
+        with open(path, 'rb') as f:
+            return f.read(), _AUDIO_MIME.get(ext, 'audio/mp4')
+
+
+def extract_frame_text(video_info: Dict[str, Any]) -> str:
+    """Step 3 (not built yet): read on-screen text from a few frames."""
+    raise NotImplementedError("frame text extraction not built yet")
+
+
+def get_content_text(video_info: Dict[str, Any]) -> Tuple[str, str]:
+    """
+    Build the text the fact-check reads, trying each source in order and
+    stopping at the first that gives us words:
+
+      1. platform captions (already fetched by extract_video_info)
+      2. speech-to-text on the audio (one cheap, non-grounded Gemini call)
+      3. on-screen text from frames (placeholder for now)
+
+    The post text / description is always included, because on Instagram and
+    TikTok it often carries the claim. Returns (text, source), where source is
+    'captions', 'audio', 'frames' or 'description'.
+    """
+    spoken, source = '', 'description'
+
+    # 1. Captions
+    try:
+        spoken = (video_info.get('captions') or '').strip()
+        if spoken:
+            source = 'captions'
+    except Exception as e:
+        logger.warning(f"Captions step failed: {e}")
+
+    # 2. Audio -> text
+    if not spoken and os.getenv('AUDIO_TRANSCRIBE', '1') != '0':
+        try:
+            from services.ai_service import transcribe_audio
+            data, mime = download_audio(video_info['url'], video_info.get('duration'))
+            logger.info(f"Transcribing {len(data) // 1024} KB of audio ({mime})")
+            spoken = transcribe_audio(data, mime)
+            if spoken:
+                source = 'audio'
+            else:
+                logger.info("No speech found in the audio")
+        except Exception as e:
+            logger.warning(f"Audio transcription skipped: {str(e)[:200]}")
+
+    # 3. Frames -> text
+    if not spoken:
+        try:
+            spoken = extract_frame_text(video_info)
+            if spoken:
+                source = 'frames'
+        except NotImplementedError as e:
+            logger.info(str(e))
+        except Exception as e:
+            logger.warning(f"Frame text step failed: {e}")
+
+    labels = {
+        'captions': 'platform captions',
+        'audio': 'speech-to-text of the audio',
+        'frames': 'text read from video frames',
+    }
+    parts = []
+    if video_info.get('uploader'):
+        parts.append(f"Posted by: {video_info['uploader']}")
+    description = (video_info.get('description') or '').strip()
+    if description:
+        parts.append(f"Post text: {description[:DESCRIPTION_LIMIT]}")
+    if spoken:
+        parts.append(f"What the video says ({labels[source]}): {spoken}")
+    else:
+        parts.append("What the video says: not available (no captions or speech found)")
+
+    logger.info(f"Content text built from {source} ({len(spoken)} spoken chars)")
+    return "\n".join(parts), source
 
 
 def validate_video_url(url: str) -> bool:
