@@ -7,12 +7,13 @@ Review focus: FastAPI lifecycle, CORS, health checks, and chat API routing.
 from dotenv import load_dotenv
 load_dotenv()  # Load .env FIRST before any other imports
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from firebase_admin import auth as firebase_auth
 from firebase_admin import firestore as admin_firestore
@@ -63,6 +64,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def log_request(request: Request, call_next):
+    """Log the gateway's W3C traceparent so one trace id links gateway and backend logs."""
+    start = time.perf_counter()
+    response = await call_next(request)
+    logger.info("%s %s -> %s %.0fms traceparent=%s", request.method, request.url.path,
+                response.status_code, (time.perf_counter() - start) * 1000,
+                request.headers.get("traceparent", "-"))
+    return response
 
 
 @app.get("/")
