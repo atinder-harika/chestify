@@ -8,6 +8,7 @@ import hashlib
 import logging
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from firebase_admin import firestore as admin_firestore
@@ -202,6 +203,7 @@ def process_item(item_ref, item_id: str, item_data: dict):
         item_id: Item document ID
         item_data: Current item data
     """
+    started = time.monotonic()
     try:
         url = item_data.get('url')
 
@@ -230,7 +232,8 @@ def process_item(item_ref, item_id: str, item_data: dict):
         except Exception:
             logger.exception("Cache lookup failed; analyzing instead")
 
-        if ai_result:
+        cache_hit = bool(ai_result)
+        if cache_hit:
             logger.info(f"Cache hit for {video_key}; skipping Gemini")
         else:
             if not take_factcheck_quota(db):
@@ -260,7 +263,10 @@ def process_item(item_ref, item_id: str, item_data: dict):
             'analyzed_at': analyzed_at,
             'placeholder': False,
             'check_again': False,
-            'force_refresh': False
+            'force_refresh': False,
+            # For the stats script: end-to-end latency and whether Gemini was skipped
+            'pipeline_ms': int((time.monotonic() - started) * 1000),
+            'cache_hit': cache_hit
         }
 
         item_ref.update(update_data)
