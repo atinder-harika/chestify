@@ -35,3 +35,4 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m compileall -q main.py config services scripts
       - run: python scripts/test_stats.py
+      - run: python scripts/test_fact_check.py

@@ -59,6 +59,8 @@ def get_cached_analysis(db, video_key: str):
     created = cached.get("created_at")
     if cached.get("version") != CACHE_VERSION or not created or not cached.get("result"):
         return None
+    if not cached["result"].get("sources"):
+        return None  # The search found nothing, so a new check may do better.
     if datetime.now(timezone.utc) - created > CACHE_MAX_AGE:
         return None
     return cached["result"], created
