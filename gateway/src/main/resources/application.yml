@@ -1,0 +1,16 @@
+spring:
+  application.name: chestify-gateway
+  security.oauth2.resourceserver.jwt:
+    issuer-uri: https://securetoken.google.com/${FIREBASE_PROJECT_ID:datathon-db}
+    jwk-set-uri: https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com
+    audiences: ${FIREBASE_PROJECT_ID:datathon-db}
+
+server.port: ${PORT:8080}
+upstream.url: ${UPSTREAM_URL:http://localhost:8000}
+
+management:
+  endpoints.web.exposure.include: health,prometheus
+  tracing.sampling.probability: 1.0
+  otlp.tracing.endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+
+logging.pattern.level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-}]"
