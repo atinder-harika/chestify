@@ -272,6 +272,14 @@ def _normalize_result(result: Dict, sources: List[Dict[str, Any]], response: Any
     }
 
 
+def _build_search_prompt(title: str, transcript: str) -> str:
+    return (
+        "Search the web and fact-check the main claim of this short video. Look for existing fact-checks first. "
+        "Say what each source found, for and against.\n\n"
+        f"Title: {title}\nContent (post text and what the video says):\n{transcript[:TRANSCRIPT_LIMIT]}"
+    )
+
+
 def _build_prompt(title: str, transcript: str, url: str) -> str:
     return f"""
 You are Chestify's fact-checker for short-form videos (TikTok, YouTube Shorts, Reels).
@@ -394,38 +402,15 @@ def _is_retryable(error: Exception) -> bool:
     return any(code in text for code in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE", "overloaded"))
 
 
-def analyze_content(title: str, transcript: str, url: str) -> Dict:
-    """
-    Analyze video content with ONE grounded Gemini call.
-
-    Args:
-        title: Video title
-        transcript: Video transcript/description
-        url: Original video URL
-
-    Returns:
-        Dictionary with summary, category, tags, accuracy score, verdict and sources
-
-    Raises:
-        AIAnalysisError: when Gemini fails or returns something unusable
-    """
-    client = initialize_gemini()
-
-    # Ground every analysis against current web sources so verdicts are based
-    # on external evidence rather than the model's training data.
-    config = types.GenerateContentConfig(
-        tools=[types.Tool(google_search=types.GoogleSearch())]
-    )
-    prompt = _build_prompt(title, transcript or "", url)
+def _generate(client: Any, contents: str, config: Any = None) -> Any:
+    """Call Gemini, retrying only what can recover. Raises AIAnalysisError."""
     model = os.getenv("GEMINI_FACTCHECK_MODEL", "gemini-2.5-flash")
 
     # Retry only short-term rate limits and overloads; a daily quota won't recover.
     max_attempts = 3
-    response = None
     for attempt in range(max_attempts):
         try:
-            response = client.models.generate_content(model=model, contents=prompt, config=config)
-            break
+            return client.models.generate_content(model=model, contents=contents, config=config)
         except Exception as e:
             if _is_daily_quota(e):
                 logger.error(f"❌ Gemini daily quota exhausted: {str(e)[:200]}")
@@ -440,6 +425,39 @@ def analyze_content(title: str, transcript: str, url: str) -> Dict:
             logger.error(f"❌ Gemini call failed: {str(e)[:300]}")
             raise AIAnalysisError(UNAVAILABLE_MESSAGE) from e
 
+
+def analyze_content(title: str, transcript: str, url: str) -> Dict:
+    """
+    Analyze video content with two Gemini calls: search the web, then score what was found.
+
+    Args:
+        title: Video title
+        transcript: Video transcript/description
+        url: Original video URL
+
+    Returns:
+        Dictionary with summary, category, tags, accuracy score, verdict and sources
+
+    Raises:
+        AIAnalysisError: when Gemini fails or returns something unusable
+    """
+    client = initialize_gemini()
+
+    # Two calls, because with the long scoring prompt Gemini answers from memory and never searches.
+    # Only the first one is grounded, so it still costs one grounded search per check.
+    search = _generate(
+        client,
+        _build_search_prompt(title, transcript or ""),
+        types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]),
+    )
+    sources = extract_grounding_sources(search)
+    pages = "\n".join(f"- {s['domain']}: {s['_redirect']}" for s in sources)
+    response = _generate(
+        client,
+        f"{_build_prompt(title, transcript or '', url)}\n\n"
+        f"The search is already done. Use only these results.\n{getattr(search, 'text', None) or ''}\n\nPages found:\n{pages}",
+    )
+
     result_text = (getattr(response, "text", None) or "").strip()
     try:
         raw = _parse_json(result_text)
@@ -448,8 +466,7 @@ def analyze_content(title: str, transcript: str, url: str) -> Dict:
         logger.error(f"Raw response: {result_text[:500]}")
         raise AIAnalysisError(UNAVAILABLE_MESSAGE) from e
 
-    sources = extract_grounding_sources(response)
-    result = _normalize_result(raw, sources, response)
+    result = _normalize_result(raw, sources, search)
 
     logger.info(
         f"✅ AI analysis completed: {result['category']} - {result['verdict']} "
