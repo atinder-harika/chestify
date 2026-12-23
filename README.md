@@ -17,7 +17,7 @@ says, checks the main claim against the web, and shows a verdict at a glance:
 Each video gets a one-line correction and the sources behind it. You can also
 chat about a video and track what you've been learning.
 
-Live at **[chestify.atinder.dev](https://chestify.atinder.dev)** · [Watch the pitch](https://youtu.be/G3u5ueHYidg)
+Live at **[chestify.atinder.dev](https://chestify.atinder.dev)** · [Watch the pitch](https://youtu.be/Zzj7iJZpg2A)
 
 ## Why
 
