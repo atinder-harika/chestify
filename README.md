@@ -48,7 +48,7 @@ More detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans in
 
 - **Work happens in the background.** The browser saves a link and moves on. The backend picks it up and the verdict appears by itself.
 - **One analysis per video.** It's shared by everyone for 7 days, so a viral video costs one AI call.
-- **A Spring Boot gateway** checks the login and limits requests for chat and suggestions. It only retries when the backend was never reached. It is deployed, but the site doesn't send its traffic through it yet.
+- **A Spring Boot gateway** checks the login and limits requests for chat and suggestions. It only retries when the backend was never reached.
 
 The reasons and trade-offs are in [NOTES.md](NOTES.md).
 

@@ -33,4 +33,4 @@ cd gateway
 
 Docker: `docker build -t chestify-gateway gateway` then `docker run -p 8080:8080 -e UPSTREAM_URL=... chestify-gateway`.
 
-The frontend still calls FastAPI directly. It goes through the gateway once `NEXT_PUBLIC_API_URL` points at it.
+The live site calls the gateway: `NEXT_PUBLIC_API_URL` points at it.
