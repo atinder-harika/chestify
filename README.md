@@ -2,6 +2,8 @@
 
 **Check a short-form video before you believe it.**
 
+[![CI](https://github.com/atinder-harika/chestify/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/atinder-harika/chestify/actions/workflows/ci.yml)
+
 Paste a TikTok, YouTube Short, Instagram Reel or X video. Chestify reads what it
 says, checks the main claim against the web, and shows a verdict at a glance:
 
@@ -37,10 +39,18 @@ The browser never waits on a long request. It saves the link, the backend picks 
 
 ## Stack
 
-Next.js · Tailwind · Firebase (Auth, Firestore) · FastAPI · Google Gemini · yt-dlp
+Next.js · TypeScript · Tailwind · Firebase (Auth, Firestore) · Python · FastAPI · Google Gemini · yt-dlp · Java · Spring Boot (gateway) · Docker · Railway
 
 More detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans in
 [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Engineering decisions
+
+- **Work happens in the background.** The browser saves a link and moves on. The backend picks it up and the verdict appears by itself.
+- **One analysis per video.** It's shared by everyone for 7 days, so a viral video costs one AI call.
+- **A Spring Boot gateway** checks the login and limits requests for chat and suggestions. It only retries when the backend was never reached. It is deployed, but the site doesn't send its traffic through it yet.
+
+The reasons and trade-offs are in [NOTES.md](NOTES.md).
 
 ## Run locally
 
@@ -78,7 +88,7 @@ process every new video.
 
 - **Frontend:** pushing to `master` builds a static export and deploys it to
   GitHub Pages. The `NEXT_PUBLIC_*` values are repository variables.
-- **Backend:** Railway builds `backend/Dockerfile` on every push.
+- **Backend and gateway:** Railway builds `backend/Dockerfile` and `gateway/Dockerfile` when `master` changes.
 - **Firestore rules:** `firebase deploy --only firestore:rules`.
 
 ## Limitations and what's next
@@ -88,7 +98,7 @@ process every new video.
 
 ## Credits
 
-Chestify started as a Sheridan College capstone project. Chahatbir Singh designed the original frontend, which the current interface builds on.
+Chestify started as a Sheridan College capstone project and won Best UI/UX at Sheridan Datathon 2025. Atinder Harika built the backend, the integration and most of the app. Chahatbir Singh designed the original frontend, which the current interface builds on.
 
 ---
 
