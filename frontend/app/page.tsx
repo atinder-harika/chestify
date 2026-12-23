@@ -116,6 +116,9 @@ type VideoItem = {
   sources_context?: CitedSource[]
   sources?: CitedSource[]
   transcript_source?: "captions" | "audio" | "frames" | "description"
+  // Set by the backend on checks from December 2026 on.
+  pipeline_ms?: number
+  cache_hit?: boolean
   fact_check?: {
     status?: string
     reason?: string
@@ -482,6 +485,12 @@ function VerdictDetailsDialog({ item, onClose }: { item: VideoItem; onClose: () 
           {item.transcript_source && READ_FROM[item.transcript_source] && (
             <p className="border-t border-white/10 pt-3 text-xs text-white/50">
               Chestify read this from {READ_FROM[item.transcript_source]}.
+            </p>
+          )}
+          {item.pipeline_ms != null && (
+            <p className="text-xs text-white/50">
+              Checked in {(item.pipeline_ms / 1000).toFixed(1)} seconds
+              {item.cache_hit ? ", using a saved result" : ""}.
             </p>
           )}
           <ShareButton
