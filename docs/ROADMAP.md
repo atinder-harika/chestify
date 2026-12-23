@@ -19,7 +19,6 @@
 
 - Split the background worker from the API so the API can scale without
   processing a video twice.
-- Rate limits per user and at the edge.
 - Separate development and production environments, with CI checks.
 - Monitoring, cost alerts and Firestore backups.
 - Keep the video reader up to date automatically (a weekly update check), since
